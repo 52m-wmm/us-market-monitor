@@ -31,7 +31,9 @@ For a private deployment, use a local copy of `wrangler.jsonc` with your account
 
 ## Automatic updates
 
-Production automatic updates are unfinished and scheduling is disabled. The manual workflow checks source permissions on `main` before requesting credentials from a protected GitHub environment. Current source permissions block live fetching and upload. The QQQ incremental path, per-indicator historical importer, D1 quota guard and rolling cache importer are implemented. Remote VIX and breadth updates, licensed initialization and end-to-end production data validation are pending. See [production data rollout](docs/production-data-rollout.md).
+Production automatic updates are unfinished and scheduling is disabled. The manual workflow checks source permissions on `main` before requesting credentials from a protected GitHub environment. Current source settings keep the production workflow blocked. The QQQ incremental path, per-indicator historical importer, D1 quota guard and rolling cache importer are implemented. Remote VIX and breadth updates, licensed initialization and end-to-end production data validation are pending. See [production data rollout](docs/production-data-rollout.md).
+
+Local updates can append both breadth series from audited SIP inputs and VIX from an existing Cboe CSV. See [local commands and market data permissions](docs/market-data-support-checklist.md).
 
 ## License and data
 
