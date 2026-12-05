@@ -8,7 +8,12 @@ import './style.css';
 import { breadthDisplay, qqqTradingRows, type Breadth, type Row } from './breadth';
 echarts.use([LineChart, GridComponent, TooltipComponent, AxisPointerComponent, DataZoomComponent, MarkLineComponent, MarkPointComponent, MarkAreaComponent, SVGRenderer]);
 
-type Data = { start: string; end: string; updatedAt: string; lastSuccessfulUpdateAt?: string | null; rows: Row[]; sources: { label: string; url: string }[] };
+type Metric = 'qqq' | 'vix' | 'sp500' | 'nasdaq100';
+type Data = { start: string; end: string; updatedAt: string; lastSuccessfulUpdateAt?: string | null; metricUpdates?: Partial<Record<Metric, string>>; rows: Row[]; sources: { label: string; url: string }[] };
+const metricLabels: Record<Metric, string> = { qqq: 'QQQ', vix: 'VIX', sp500: '标普500宽度', nasdaq100: '纳指100宽度' };
+function updateTime(value?: string | null) {
+  return value ? new Date(value).toLocaleString('zh-CN', { timeZone: 'America/Los_Angeles', hour12: false }) + ' PT' : '尚无成功记录';
+}
 const ranges = ['1M', '3M', '6M', 'YTD', '1Y', '2Y'] as const;
 type Range = typeof ranges[number];
 const num = (v: number | null | undefined, suffix = '') => v == null ? '缺失' : `${v.toFixed(2)}${suffix}`;
@@ -137,7 +142,7 @@ function App() {
       <Charts rows={rows} appearance={appearance} />
       <p className="note">两项宽度统一：100%覆盖用实线展示完整比例；95%至不足100%用虚线展示可计算成员比例（非完整比例）；低于95%或数值缺失留空。Tooltip列出计算口径、有效/总成员及完整比例上下界。三图以QQQ有效交易日对齐，原始VIX额外日期保留在数据中；不插值、不跨缺失连线。</p>
       <details><summary>查看每日数据与覆盖率（键盘可访问）</summary><div className="table-scroll"><table><thead><tr><th>日期</th><th>QQQ / USD</th><th>纳指100完整 / %</th><th>覆盖率</th><th>标普500完整 / %</th><th>覆盖率</th><th>标普上下界 / %</th><th>VIX</th></tr></thead><tbody>{rows.map(r => <tr key={r.date}><th>{r.date}</th><td>{num(r.qqq)}</td><td>{num(r.nasdaq100?.value)}</td><td>{num(r.nasdaq100?.coverage, '%')}</td><td>{num(r.sp500?.value)}</td><td>{num(r.sp500?.coverage, '%')}</td><td>{r.sp500 ? `${num(r.sp500.lower)}–${num(r.sp500.upper)}` : '缺失'}</td><td>{num(r.vix)}</td></tr>)}</tbody></table></div></details>
-      <footer><p>数据截至 {data.end}（美国市场日期） · 最后成功更新 {data.lastSuccessfulUpdateAt ? new Date(data.lastSuccessfulUpdateAt).toLocaleString('zh-CN', { timeZone: 'America/Los_Angeles', hour12: false }) + ' PT' : '尚无自动更新成功记录'}</p><p>来源：{data.sources.map(s => <a key={s.url} href={s.url} target="_blank" rel="noreferrer">{s.label}</a>)}</p><p>历史成分经独立更正，完整性与原仓库许可仍待确认。此处为研究数据，非交易信号。</p></footer>
+      <footer><p>数据截至 {data.end}（美国市场日期）</p><p>各指标最后成功更新：{(Object.keys(metricLabels) as Metric[]).map(metric => `${metricLabels[metric]} ${updateTime(data.metricUpdates?.[metric] ?? data.lastSuccessfulUpdateAt)}`).join(' · ')}</p><p>来源：{data.sources.map(s => <a key={s.url} href={s.url} target="_blank" rel="noreferrer">{s.label}</a>)}</p><p>历史成分经独立更正，完整性与原仓库许可仍待确认。此处为研究数据，非交易信号。</p></footer>
     </>}
   </main>;
 }

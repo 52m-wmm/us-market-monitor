@@ -14,13 +14,20 @@ import urllib.request
 from pathlib import Path
 
 from alpaca_breadth_validation import Alpaca
-from daily_update import NY, ROOT, due_sessions, permission_blocks, retry_transient
+from daily_update import METRICS, NY, ROOT, due_sessions, permission_blocks, retry_transient, validate_breadth
 
 # Keep capacity for other projects and allow for analytics lag.
 READ_CEILING = 4_500_000
 WRITE_CEILING = 80_000
 POLICY = ROOT / 'config/update-sources.json'
-QQQ_INSERT = 'INSERT INTO prices(date,qqq) VALUES(?,?) ON CONFLICT(date) DO UPDATE SET qqq=excluded.qqq WHERE prices.qqq IS NULL'
+SOURCES = {
+    'qqq': ('Alpaca SIP · QQQ', 'https://docs.alpaca.markets/us/docs/about-market-data-api'),
+    'vix': ('Cboe · VIX', 'https://www.cboe.com/tradable_products/vix/vix_historical_data'),
+    'nasdaq100': ('Nasdaq-100 historical membership', 'https://github.com/thuningxu/sp500nq100'),
+    'sp500': ('S&P 500 historical membership', 'https://github.com/thuningxu/sp500nq100'),
+}
+BREADTH_COLUMNS = 'full_pct,eligible_pct,coverage,eligible,members,lower_pct,upper_pct,missing_json'
+
 
 
 class D1:
@@ -89,10 +96,11 @@ class D1:
 
 
 def update_qqq(db):
-    baseline = db.batch([('SELECT MAX(date) AS watermark FROM prices WHERE qqq IS NOT NULL', [])], reads=10000)
-    watermark = baseline[0]['results'][0]['watermark']
-    if not watermark:
+    baseline = db.batch([("SELECT market_date FROM metric_updates WHERE metric='qqq'", [])], reads=3)
+    records = baseline[0]['results']
+    if not records:
         raise RuntimeError('Import licensed QQQ baseline first')
+    watermark = records[0]['market_date']
     now = dt.datetime.now(dt.timezone.utc)
     start = dt.date.fromisoformat(watermark) + dt.timedelta(days=1)
     end = now.astimezone(NY).date()
@@ -113,30 +121,89 @@ def update_qqq(db):
         bars = client.bars(['QQQ'], days[0], days[-1], days[-1], 'raw', 'qqq').get('QQQ', {})
         if any(day not in bars for day in days):
             raise RuntimeError('QQQ final close missing')
+    rows = [(day.isoformat(), bars[day]) for day in days]
+    statements = [statement for day, value in rows for statement in observation_sql('qqq', day, value)]
+    statements.extend(receipt_sql('qqq', rows[0][0], rows[-1][0]))
+    db.batch(statements, reads=6 * len(statements), writes=3 * len(statements))
+    return len(rows)
+
+
+def observation_sql(metric, day, value):
+    if metric in ('qqq', 'vix'):
+        return [(f'INSERT INTO prices(date,{metric}) VALUES(?,?) ON CONFLICT(date) '
+                 f'DO UPDATE SET {metric}=excluded.{metric} WHERE prices.{metric} IS NULL', [day, value])]
+    fields = ('value', 'eligibleValue', 'coverage', 'eligible', 'members', 'lower', 'upper')
+    params = [day, metric, *(value[field] for field in fields), json.dumps(value['missing'], separators=(',', ':'))]
+    return [
+        ('INSERT INTO prices(date) VALUES(?) ON CONFLICT DO NOTHING', [day]),
+        (f'INSERT INTO breadth(date,index_id,{BREADTH_COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING', params),
+    ]
+
+
+def receipt_sql(metric, start, end):
     stamp = dt.datetime.now(dt.timezone.utc).isoformat()
-    metadata_sql = "UPDATE dataset SET metadata_json=json_set(metadata_json,'$.end',max(json_extract(metadata_json,'$.end'),?),'$.updatedAt',?) WHERE id=1"
-    statements = [(QQQ_INSERT, [day.isoformat(), bars[day]]) for day in days]
-    statements.append((metadata_sql, [days[-1].isoformat(), stamp]))
-    # The existing all-metric receipt remains reserved for a complete publication.
-    db.batch(statements, reads=50, writes=3 * len(statements))
-    return len(days)
+    label, url = SOURCES[metric]
+    source = json.dumps({'label': label, 'url': url}, ensure_ascii=False)
+    return [
+        ('''INSERT INTO metric_updates VALUES(?,?,?) ON CONFLICT(metric) DO UPDATE SET
+            market_date=excluded.market_date, succeeded_at=excluded.succeeded_at
+            WHERE metric_updates.market_date < excluded.market_date''', [metric, end, stamp]),
+        ('''INSERT INTO dataset VALUES(1,json_object('start',?,'end',?,'updatedAt',?,'sources',json_array(json(?))))
+            ON CONFLICT(id) DO UPDATE SET metadata_json=json_set(dataset.metadata_json,
+              '$.start',min(json_extract(dataset.metadata_json,'$.start'),?),
+              '$.end',max(json_extract(dataset.metadata_json,'$.end'),?),
+              '$.updatedAt',max(json_extract(dataset.metadata_json,'$.updatedAt'),
+                                (SELECT succeeded_at FROM metric_updates WHERE metric=?)),
+              '$.sources',CASE WHEN EXISTS (SELECT 1 FROM json_each(dataset.metadata_json,'$.sources')
+                                            WHERE json_extract(value,'$.url')=?)
+                THEN json_extract(dataset.metadata_json,'$.sources')
+                ELSE json_insert(json_extract(dataset.metadata_json,'$.sources'),'$[#]',json(?)) END)
+            WHERE json_extract(dataset.metadata_json,'$.start') > ?
+               OR json_extract(dataset.metadata_json,'$.end') < ?
+               OR json_extract(dataset.metadata_json,'$.updatedAt') <
+                   (SELECT succeeded_at FROM metric_updates WHERE metric=?)
+               OR NOT EXISTS (SELECT 1 FROM json_each(dataset.metadata_json,'$.sources')
+                              WHERE json_extract(value,'$.url')=?)''',
+         [start, end, stamp, source, start, end, metric, url, source, start, end, metric, url])
+    ]
 
 
-def bootstrap_qqq(db, path):
+def bootstrap_metric(db, path, metric):
     data = json.loads(path.read_text())
-    rows = sorted((str(dt.date.fromisoformat(row['date'])), row['qqq'])
-                  for row in data['rows'] if row['qqq'] is not None)
-    if (not 0 < len(rows) <= 2000 or len({day for day, _ in rows}) != len(rows)
-            or any(not math.isfinite(close) or close <= 0 for _, close in rows)):
-        raise ValueError('Invalid QQQ baseline')
-    for offset in range(0, len(rows), 50):
-        chunk = rows[offset:offset + 50]
-        db.batch([(QQQ_INSERT, row) for row in chunk], reads=3 * len(chunk), writes=3 * len(chunk))
-    metadata = dict(start=rows[0][0], end=rows[-1][0], updatedAt=data['updatedAt'],
-                    sources=[{'label': 'Alpaca SIP · QQQ 原始收盘',
-                              'url': 'https://docs.alpaca.markets/us/docs/about-market-data-api'}])
-    db.batch([('INSERT INTO dataset VALUES(1,?) ON CONFLICT DO NOTHING',
-               [json.dumps(metadata, ensure_ascii=False)])], reads=3, writes=3)
+    rows = []
+    for row in data['rows']:
+        value = row[metric]
+        if value is None:
+            continue
+        day = str(dt.date.fromisoformat(row['date']))
+        if metric in ('sp500', 'nasdaq100'):
+            validate_breadth(value)
+        elif not math.isfinite(value) or value < 0 or (metric == 'qqq' and value == 0):
+            raise ValueError('Invalid closing value')
+        rows.append((day, value))
+    rows.sort(key=lambda pair: pair[0])
+    if not 0 < len(rows) <= 2000 or len({day for day, _ in rows}) != len(rows):
+        raise ValueError('Invalid history cardinality')
+    for offset in range(0, len(rows), 25):
+        chunk = rows[offset:offset + 25]
+        statements = [statement for day, value in chunk for statement in observation_sql(metric, day, value)]
+        marks = ','.join('?' for _ in chunk)
+        dates = [day for day, _ in chunk]
+        if metric in ('qqq', 'vix'):
+            query = f'SELECT date,{metric} FROM prices WHERE date IN ({marks}) ORDER BY date'
+            expected = [dict(date=day, **{metric: value}) for day, value in chunk]
+        else:
+            query = f'SELECT date,{BREADTH_COLUMNS} FROM breadth WHERE index_id=? AND date IN ({marks}) ORDER BY date'
+            dates.insert(0, metric)
+            expected = [dict(zip(('date', *BREADTH_COLUMNS.split(',')), [day, *observation_sql(metric, day, value)[-1][1][2:]]))
+                        for day, value in chunk]
+        statements.append((query, dates))
+        result = db.batch(statements, reads=len(chunk) * 8, writes=len(chunk) * 6)
+        if result[-1]['results'] != expected:
+            raise RuntimeError('History readback did not match; existing values were preserved')
+    db.batch(receipt_sql(metric, rows[0][0], rows[-1][0]), reads=20, writes=6)
+    print(f'{metric} history verified: {len(rows)} dates, {rows[0][0]} through {rows[-1][0]}')
+
 
 
 def cache_rows(path, start, end):
@@ -172,7 +239,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--cache', type=Path)
-    mode.add_argument('--qqq-baseline', type=Path)
+    mode.add_argument('--history', '--qqq-baseline', type=Path)
+    parser.add_argument('--metric', choices=METRICS, default='qqq')
     parser.add_argument('--start', type=dt.date.fromisoformat)
     parser.add_argument('--end', type=dt.date.fromisoformat)
     parser.add_argument('--local-oauth', action='store_true')
@@ -185,9 +253,9 @@ def main():
             raise SystemExit('STOP: constituent cache storage permission unresolved')
         if not args.start or not args.end or args.start > args.end:
             parser.error('Cache import requires an explicit date slice')
-    elif 'qqq' in blocked:
-        if args.qqq_baseline:
-            raise SystemExit('STOP: QQQ permission unresolved')
+    elif args.history and args.metric in blocked:
+        raise SystemExit('STOP: selected history permission unresolved')
+    elif not args.history and 'qqq' in blocked:
         print('Stopped before provider and D1 calls: QQQ permission unresolved. Other metrics require their own source approval and wiring.')
         return
     token = os.environ.get('CLOUDFLARE_D1_WRITE_TOKEN')
@@ -198,8 +266,8 @@ def main():
     db = D1(token)
     if args.cache:
         bootstrap_cache(db, args.cache, args.start, args.end)
-    elif args.qqq_baseline:
-        bootstrap_qqq(db, args.qqq_baseline)
+    elif args.history:
+        bootstrap_metric(db, args.history, args.metric)
     else:
         print(f'QQQ sessions processed: {update_qqq(db)}')
         print(f'D1 rows read: {db.read}; rows written: {db.written}')

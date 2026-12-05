@@ -37,19 +37,20 @@ export default {
     try {
       // One D1 batch snapshot. SQL constructs the original payload without recalculating breadth.
       const results = await env.DB.batch([
-        env.DB.prepare("SELECT metadata_json, (SELECT MAX(succeeded_at) FROM update_runs WHERE status='succeeded') AS last_successful_update_at FROM dataset WHERE id=1"),
+        env.DB.prepare("SELECT metadata_json, (SELECT MAX(succeeded_at) FROM update_runs WHERE status='succeeded') AS last_successful_update_at, (SELECT json_group_object(metric,succeeded_at) FROM metric_updates) AS metric_updates FROM dataset WHERE id=1"),
         env.DB.prepare(`SELECT p.date,p.qqq,p.vix,
           (SELECT json_object('value',full_pct,'eligibleValue',eligible_pct,'coverage',coverage,'eligible',eligible,'members',members,'lower',lower_pct,'upper',upper_pct,'missing',json(missing_json)) FROM breadth WHERE date=p.date AND index_id='sp500') AS sp500,
           (SELECT json_object('value',full_pct,'eligibleValue',eligible_pct,'coverage',coverage,'eligible',eligible,'members',members,'lower',lower_pct,'upper',upper_pct,'missing',json(missing_json)) FROM breadth WHERE date=p.date AND index_id='nasdaq100') AS nasdaq100
           FROM prices p WHERE p.date >= ?1 AND p.date <= ?2 ORDER BY p.date LIMIT 10001`).bind(start ?? '0001-01-01', end ?? '9999-12-31')
       ]);
-      const metadata = results[0].results[0] as { metadata_json: string; last_successful_update_at: string | null } | undefined;
+      const metadata = results[0].results[0] as { metadata_json: string; last_successful_update_at: string | null; metric_updates: string } | undefined;
       if (!metadata) return json({ error: 'Dataset not imported' }, 503);
       const stored = results[1].results as Stored[];
       if (stored.length > 10000) return json({ error: 'Select a smaller date range' }, 400);
       const rows: Row[] = stored.map(r => ({ ...r, sp500: r.sp500 ? JSON.parse(r.sp500) as Breadth : null, nasdaq100: r.nasdaq100 ? JSON.parse(r.nasdaq100) as Breadth : null }));
       console.log(JSON.stringify({ event: 'market_read', rows: rows.length, rows_read: results.reduce((n, r) => n + r.meta.rows_read, 0), rows_written: results.reduce((n, r) => n + r.meta.rows_written, 0) }));
-      return request.method === 'HEAD' ? new Response(null, { headers }) : json({ ...JSON.parse(metadata.metadata_json), lastSuccessfulUpdateAt: metadata.last_successful_update_at, rows });
+      const metricUpdates = JSON.parse(metadata.metric_updates ?? '{}') as Record<string, string>;
+      return request.method === 'HEAD' ? new Response(null, { headers }) : json({ ...JSON.parse(metadata.metadata_json), lastSuccessfulUpdateAt: metadata.last_successful_update_at, ...(Object.keys(metricUpdates).length ? { metricUpdates } : {}), rows });
     } catch {
       // Quota or database errors terminate this invocation; never provision a fallback.
       console.error(JSON.stringify({ event: 'market_read_failed', action: 'stop', reason: 'database_or_quota_error' }));

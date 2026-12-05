@@ -11,8 +11,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  permission-check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      qqq: ${{ steps.permissions.outputs.qqq }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: permissions
+        run: |
+          PYTHONPATH=scripts python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from daily_update import permission_blocks
+          blocked = permission_blocks(json.loads(Path('config/update-sources.json').read_text()))
+          print('Blocked indicators:', ', '.join(blocked) or 'none')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print(f"qqq={'qqq' not in blocked}".lower(), file=output)
+          PY
   update:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    needs: permission-check
+    if: github.ref == 'refs/heads/main' && needs.permission-check.outputs.qqq == 'true'
+    environment: market-production
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -8,7 +8,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "npm run worker:types && tsc --noEmit && tsc -p tsconfig.worker.json && vite build",
     "check": "python3 scripts/aggregate_mvp.py --check",
-    "test": "npm run check && node --test tests/breadth.test.ts tests/worker-failure.test.ts && python3 tests/import.test.py && python3 tests/daily_update.test.py",
+    "test": "npm run check && node --test tests/breadth.test.ts tests/worker-failure.test.ts && python3 tests/import.test.py && python3 tests/daily_update.test.py && python3 tests/d1_daily.test.py",
     "worker:types": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler types",
     "worker:dev": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler dev --local --ip 127.0.0.1 --port 8787",
     "db:migrate": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler d1 migrations apply us-market-monitor --local",

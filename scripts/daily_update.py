@@ -69,21 +69,24 @@ def validate_day(row):
     if not math.isfinite(row['qqq']) or row['qqq'] <= 0 or not math.isfinite(row['vix']) or row['vix'] < 0:
         raise ValueError('Invalid observed close')
     for key in ('nasdaq100', 'sp500'):
-        b = row[key]
-        if not (isinstance(b['members'], int) and isinstance(b['eligible'], int) and 0 <= b['eligible'] <= b['members'] and b['members'] > 0):
-            raise ValueError('Invalid counts')
-        if b['value'] is not None and b['eligible'] != b['members']:
-            raise ValueError('Incomplete membership cannot have a full value')
-        for name in ('coverage', 'eligibleValue', 'lower', 'upper', 'value'):
-            value = b[name]
-            if value is not None and (not math.isfinite(value) or not 0 <= value <= 100):
-                raise ValueError('Invalid breadth value')
-        if b['lower'] is None or b['upper'] is None or b['lower'] > b['upper']:
-            raise ValueError('Invalid bounds')
-        if abs(b['coverage'] - b['eligible']/b['members']*100) > 1e-8:
-            raise ValueError('Coverage mismatch')
-        if not isinstance(b['missing'], list):
-            raise ValueError('Missing members must be preserved')
+        validate_breadth(row[key])
+
+def validate_breadth(b):
+    if not (isinstance(b['members'], int) and isinstance(b['eligible'], int) and 0 <= b['eligible'] <= b['members'] and b['members'] > 0):
+        raise ValueError('Invalid counts')
+    if b['value'] is not None and b['eligible'] != b['members']:
+        raise ValueError('Incomplete membership cannot have a full value')
+    for name in ('coverage', 'eligibleValue', 'lower', 'upper', 'value'):
+        value = b[name]
+        if value is not None and (not math.isfinite(value) or not 0 <= value <= 100):
+            raise ValueError('Invalid breadth value')
+    if b['lower'] is None or b['upper'] is None or b['lower'] > b['upper']:
+        raise ValueError('Invalid bounds')
+    if abs(b['coverage'] - b['eligible']/b['members']*100) > 1e-8:
+        raise ValueError('Coverage mismatch')
+    if not isinstance(b['missing'], list):
+        raise ValueError('Missing members must be preserved')
+
 
 def publish_day(db, row, succeeded_at, policy):
     """Local SQLite acceptance target. No remote/cloud write command is exposed."""
