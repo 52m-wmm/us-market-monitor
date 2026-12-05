@@ -1,0 +1,33 @@
+{
+  "name": "us-market-monitor",
+  "private": true,
+  "version": "0.1.0-alpha",
+  "type": "module",
+  "scripts": {
+    "data": "python3 scripts/aggregate_mvp.py",
+    "dev": "vite --host 127.0.0.1",
+    "build": "npm run worker:types && tsc --noEmit && tsc -p tsconfig.worker.json && vite build",
+    "check": "python3 scripts/aggregate_mvp.py --check",
+    "test": "npm run check && node --test tests/breadth.test.ts tests/worker-failure.test.ts && python3 tests/import.test.py && python3 tests/daily_update.test.py",
+    "worker:types": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler types",
+    "worker:dev": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler dev --local --ip 127.0.0.1 --port 8787",
+    "db:migrate": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler d1 migrations apply us-market-monitor --local",
+    "db:import": "python3 scripts/import_history.py --local",
+    "test:integration": "node --test tests/api.test.mjs",
+    "audit:security": "python3 scripts/audit_security.py",
+    "worker:dry-run": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler deploy --dry-run --outdir .local/worker-build",
+    "update:check": "python3 scripts/daily_update.py"
+  },
+  "dependencies": {
+    "echarts": "^6.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "wrangler": "^4.171.0"
+  }
+}

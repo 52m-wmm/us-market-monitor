@@ -1,0 +1,28 @@
+name: Linux Free Smoke
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: linux-free-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Verify standard Linux runtime without data or secrets
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import platform
+          import sys
+          assert platform.system() == 'Linux'
+          print('PASS: Linux runner started')
+          print('Architecture:', platform.machine())
+          print('Python:', '.'.join(map(str, sys.version_info[:3])))
+          print('No checkout, secrets, market data, artifacts, cache, or D1 calls')
+          PY
