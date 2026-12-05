@@ -64,6 +64,13 @@ def usable_window(prices, sessions, position):
     return values[-1] > math.fsum(values) / 100
 
 
+def breadth_counts(active, series, sessions, position):
+    outcomes = [(symbol, usable_window(series[symbol, asof], sessions, position))
+                for symbol, asof in active]
+    missing = [symbol for symbol, value in outcomes if value is None]
+    return len(outcomes), len(outcomes) - len(missing), sum(value is True for _, value in outcomes), missing
+
+
 class Alpaca:
     def __init__(self, out, key, secret, cache=None):
         self.out, self.key, self.secret = out, key, secret
@@ -122,11 +129,14 @@ class Alpaca:
             return json.loads(raw)
         raise RuntimeError('Rate limit persisted')
 
-    def bars(self, symbols, start, end, asof, adjustment, label, limit=2000):
+    def bars(self, symbols, start, end, asof, adjustment, label, limit=2000, end_by=None):
         zone = ZoneInfo('America/New_York')
+        end_stamp = dt.datetime.combine(end, dt.time(23, 59, 59), zone)
+        if end_by is not None:
+            end_stamp = min(end_stamp, end_by.astimezone(zone))
         params = dict(symbols=','.join(symbols), timeframe='1Day', feed='sip',
             start=dt.datetime.combine(start, dt.time.min, zone).isoformat(),
-            end=dt.datetime.combine(end, dt.time(23, 59, 59), zone).isoformat(), asof=str(asof),
+            end=end_stamp.isoformat(), asof=str(asof),
             adjustment=adjustment, limit=limit, sort='asc')
         # Decode exchange dates explicitly, including DST.
         result, seen, page = {}, set(), 0
@@ -259,11 +269,7 @@ def main():
                 for position in range(first, len(sessions)):
                     day = sessions[position]
                     active = [(s, a) for s, a, b in plan if a <= day <= b]
-                    outcomes = [(s, usable_window(series[s, a], sessions, position)) for s, a in active]
-                    missing = [s for s, value in outcomes if value is None]
-                    valid = len(outcomes) - len(missing)
-                    above = sum(value is True for s, value in outcomes)
-                    n = len(outcomes)
+                    n, valid, above, missing = breadth_counts(active, series, sessions, position)
                     known_bad = any(r['start'] <= str(day) <= r['end'] for r in blocks.get(index, []))
                     verified_period = day <= args.membership_through and not known_bad
                     total_slots += n; missing_slots += len(missing)

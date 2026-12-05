@@ -1,6 +1,6 @@
 {
-  "qqq": {"enabled": false, "personal_auto": "supported", "private_cloud": "unconfirmed", "evidence": "https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf"},
-  "vix": {"enabled": false, "personal_auto": "unconfirmed", "private_cloud": "unconfirmed", "evidence": "https://www.cboe.com/terms"},
+  "qqq": {"enabled": false, "personal_auto": "supported", "private_cloud": "unconfirmed", "evidence": "https://docs.alpaca.markets/us/docs/market-data-faq"},
+  "vix": {"enabled": false, "personal_auto": "unconfirmed", "private_cloud": "restricted", "evidence": "https://www.cboe.com/terms"},
   "nasdaq100": {"enabled": false, "personal_auto": "unconfirmed", "private_cloud": "unconfirmed", "evidence": "https://github.com/thuningxu/sp500nq100"},
   "sp500": {"enabled": false, "personal_auto": "unconfirmed", "private_cloud": "unconfirmed", "evidence": "https://github.com/thuningxu/sp500nq100"},
   "constituent_cache": {"enabled": false, "private_cloud": "unconfirmed", "evidence": "https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf"}
